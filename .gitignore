@@ -1,0 +1,14 @@
+.DS_Store
+build/
+dist/
+*.zip
+*.xcuserstate
+project.xcworkspace/
+xcuserdata/
+.gradle/
+.idea/
+.vscode/
+node_modules/
+android/gen/
+android/bin/
+ios/metadata.json
