@@ -11,10 +11,10 @@
   <string name="dialogs_documents">Open documents</string>
   <string name="dialogs_save">Save a file</string>
   <string name="dialogs_folder_hint">Select a folder and list its contents.</string>
-  <string name="dialogs_image_hint">Import a copy of a JPG or PNG file.</string>
-  <string name="dialogs_files_hint">Import one or more files into the app cache.</string>
-  <string name="dialogs_document_hint">Import a plain text file with a TXT extension.</string>
-  <string name="dialogs_documents_hint">Import one or more TXT or JSON documents.</string>
+  <string name="dialogs_image_hint">Open the original JPG or PNG image.</string>
+  <string name="dialogs_files_hint">Choose one or more original files.</string>
+  <string name="dialogs_document_hint">Open a TXT file in place.</string>
+  <string name="dialogs_documents_hint">Open one or more TXT or JSON documents.</string>
   <string name="dialogs_save_hint">Export a sample text file to a location you choose.</string>
   <string name="dialogs_mac_folder_hint">Select a folder to get its full path.</string>
   <string name="dialogs_mac_image_hint">Get the path to the original JPG or PNG file.</string>
@@ -36,5 +36,5 @@
   <string name="dialogs_failed">Could not write the file.</string>
   <string name="dialogs_access">File access</string>
   <string name="dialogs_help">To read or write selected files in a sandboxed app, enable this entitlement in tiapp.xml under ios → entitlements → dict:</string>
-  <string name="dialogs_mobile_help">The system grants access to the items you choose. Files are copied to the app cache. Select a folder again after restarting the app.</string>
+  <string name="dialogs_mobile_help">Edits affect the original if the provider allows writing. Finish editing before choosing other files. Select the folder again after restarting the app.</string>
 </resources>

@@ -4,7 +4,7 @@ exports.run = function (done) {
   const tests = []
   for (const [method, kind] of Object.entries({
     pickFolder: 'folder', pickFile: 'file', pickFiles: 'files', openDocument: 'document',
-    openDocuments: 'documents', saveFile: 'save', listFolder: 'list'
+    openDocuments: 'documents', saveFile: 'save', writeFile: 'write', listFolder: 'list'
   })) {
     tests.push([method, kind, 'bad options'])
     if (['file', 'files', 'document', 'documents'].includes(kind)) {
@@ -14,7 +14,9 @@ exports.run = function (done) {
     }
   }
   tests.push(['saveFile', 'save', { sourcePath: 42 }], ['saveFile', 'save', { sourcePath: 'relative.txt' }, 'ERR_INVALID_SOURCE'],
-    ['listFolder', 'list', { uri: 'file:///unselected' }])
+    ['listFolder', 'list', { uri: 'file:///unselected' }],
+    ['writeFile', 'write', { uri: 'file:///unselected', data: 'test' }],
+    ['writeFile', 'write', { data: 'test' }], ['writeFile', 'write', { uri: 'content://unselected', data: 42 }])
   let count = 0
   function next() {
     if (count === tests.length) return setTimeout(() => done(count), 100)
@@ -25,7 +27,7 @@ exports.run = function (done) {
       clearTimeout(timer)
       if (called || result.selectionType !== kind || result.code !== code || result.success !== false ||
           result.cancelled !== false || result.canceled !== false || typeof result.message !== 'string' ||
-          result.panel !== (kind === 'save' ? 'save' : 'open') || result.fileName != null || result.extension != null || result.path != null || result.uri != null ||
+          result.panel !== (kind === 'save' || kind === 'write' ? 'save' : 'open') || result.fileName != null || result.extension != null || result.path != null || result.uri != null ||
           result.paths.length || result.uris.length || result.entries.length) {
         throw new Error(method + ' #' + count + ' ' + JSON.stringify(result))
       }

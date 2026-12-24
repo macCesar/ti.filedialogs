@@ -11,10 +11,10 @@
   <string name="dialogs_documents">Abrir documentos</string>
   <string name="dialogs_save">Guardar archivo</string>
   <string name="dialogs_folder_hint">Elige una carpeta para ver su contenido.</string>
-  <string name="dialogs_image_hint">Importa una copia de una imagen JPG o PNG.</string>
-  <string name="dialogs_files_hint">Importa uno o varios archivos a la caché de la app.</string>
-  <string name="dialogs_document_hint">Importa un archivo de texto con extensión TXT.</string>
-  <string name="dialogs_documents_hint">Importa uno o varios documentos TXT o JSON.</string>
+  <string name="dialogs_image_hint">Abre la imagen JPG o PNG original.</string>
+  <string name="dialogs_files_hint">Elige uno o varios archivos originales.</string>
+  <string name="dialogs_document_hint">Abre el archivo TXT original.</string>
+  <string name="dialogs_documents_hint">Abre uno o varios documentos TXT o JSON.</string>
   <string name="dialogs_save_hint">Elige dónde guardar un archivo de texto de ejemplo.</string>
   <string name="dialogs_mac_folder_hint">Elige una carpeta para obtener su ruta completa.</string>
   <string name="dialogs_mac_image_hint">Obtén la ruta de la imagen JPG o PNG original.</string>
@@ -36,5 +36,5 @@
   <string name="dialogs_failed">No se pudo escribir el archivo.</string>
   <string name="dialogs_access">Acceso a archivos</string>
   <string name="dialogs_help">Para leer o escribir los archivos seleccionados en una app con sandbox, activa este permiso en tiapp.xml dentro de ios → entitlements → dict:</string>
-  <string name="dialogs_mobile_help">El sistema da acceso a los elementos que elijas. Los archivos se copian a la caché de la app. Si reinicias la app, vuelve a elegir la carpeta.</string>
+  <string name="dialogs_mobile_help">Los cambios se guardan en el original si el proveedor permite escribir. Termina de editar antes de elegir otros archivos. Si reinicias la app, vuelve a elegir la carpeta.</string>
 </resources>

@@ -16,10 +16,12 @@ import org.appcelerator.kroll.KrollFunction;
 import org.appcelerator.kroll.KrollModule;
 import org.appcelerator.kroll.annotations.Kroll;
 import org.appcelerator.titanium.TiApplication;
+import org.appcelerator.titanium.TiBlob;
 import org.appcelerator.titanium.util.TiActivityResultHandler;
 import org.appcelerator.titanium.util.TiActivitySupport;
 
 import java.io.*;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
@@ -30,6 +32,7 @@ public class TiFiledialogsModule extends KrollModule {
     private final AtomicBoolean busy = new AtomicBoolean();
     private final Executor io = Executors.newSingleThreadExecutor();
     private volatile Uri folder;
+    private Set<Uri> files = Collections.emptySet();
 
     @Kroll.method public void pickFolder(Object options, @Kroll.argument(optional=true) KrollFunction callback) { start("folder", options, callback); }
     @Kroll.method public void pickFile(Object options, @Kroll.argument(optional=true) KrollFunction callback) { start("file", options, callback); }
@@ -37,6 +40,7 @@ public class TiFiledialogsModule extends KrollModule {
     @Kroll.method public void openDocument(Object options, @Kroll.argument(optional=true) KrollFunction callback) { start("document", options, callback); }
     @Kroll.method public void openDocuments(Object options, @Kroll.argument(optional=true) KrollFunction callback) { start("documents", options, callback); }
     @Kroll.method public void saveFile(Object options, @Kroll.argument(optional=true) KrollFunction callback) { start("save", options, callback); }
+    @Kroll.method public void writeFile(Object options, @Kroll.argument(optional=true) KrollFunction callback) { start("write", options, callback); }
     @Kroll.method public void listFolder(Object options, @Kroll.argument(optional=true) KrollFunction callback) { start("list", options, callback); }
 
     private void start(String kind, Object options, KrollFunction callback) {
@@ -67,7 +71,7 @@ public class TiFiledialogsModule extends KrollModule {
         final String kind;
         final KrollFunction callback;
         boolean multiple;
-        final List<String> paths = new ArrayList<>();
+        String selectedName;
         final List<String> uris = new ArrayList<>();
         final List<KrollDict> entries = new ArrayList<>();
         final Set<String> extensions = new LinkedHashSet<>();
@@ -85,22 +89,24 @@ public class TiFiledialogsModule extends KrollModule {
             boolean ok = code == null;
             result.put("success", ok);
             boolean cancelled = "ERR_USER_CANCELLED".equals(code) || "ERR_NO_SELECTION".equals(code);
-            String path = ok && paths.size() == 1 ? paths.get(0) : null;
-            String name = path == null ? null : new File(path).getName();
+            // Titanium's TiContentFile reads and writes content URIs directly.
+            boolean files = ok && selectedName != null;
+            String uri = ok && uris.size() == 1 ? uris.get(0) : null;
+            String name = files && uri != null ? selectedName : null;
             int dot = name == null ? -1 : name.lastIndexOf('.');
             result.put("canceled", cancelled);
             result.put("cancelled", cancelled);
             result.put("message", code);
-            result.put("panel", kind.equals("save") ? "save" : "open");
+            result.put("panel", kind.equals("save") || kind.equals("write") ? "save" : "open");
             result.put("fileName", name);
             result.put("extension", dot > 0 && dot + 1 < name.length() ? name.substring(dot + 1) : null);
             result.put("code", code);
             result.put("selectionType", kind);
-            result.put("paths", ok ? paths.toArray() : new Object[0]);
+            result.put("paths", files ? uris.toArray() : new Object[0]);
             result.put("uris", ok ? uris.toArray() : new Object[0]);
             result.put("entries", ok ? entries.toArray() : new Object[0]);
-            result.put("path", path);
-            result.put("uri", ok && uris.size() == 1 ? uris.get(0) : null);
+            result.put("path", files ? uri : null);
+            result.put("uri", uri);
             callback.callAsync(getKrollObject(), new Object[]{result});
         }
 
@@ -121,7 +127,15 @@ public class TiFiledialogsModule extends KrollModule {
                 }
                 if (allow != null && !(allow instanceof Boolean)) throw new IllegalArgumentException();
                 multiple = kind.equals("documents") || (kind.equals("files") && !Boolean.FALSE.equals(allow));
-                if (kind.equals("list")) {
+                if (kind.equals("write")) {
+                    Object id = options.get("uri");
+                    Object data = options.get("data");
+                    if (!(id instanceof String) || !(data instanceof String || data instanceof TiBlob))
+                        throw new IllegalArgumentException();
+                    Uri uri = Uri.parse((String) id);
+                    io.execute(() -> write(uri, data));
+                    return;
+                } else if (kind.equals("list")) {
                     Uri tree = folder;
                     if (tree == null || !tree.toString().equals(options.get("uri"))) {
                         finish("ERR_INVALID_OPTIONS");
@@ -186,7 +200,7 @@ public class TiFiledialogsModule extends KrollModule {
                 if (mime == null) unknown = true;
                 else types.add(mime);
             }
-            // Providers filter by MIME type. Always verify the actual extension on import.
+            // Providers filter by MIME type. Always verify the actual extension after selection.
             if (!unknown) applyTypes(intent, types);
         }
 
@@ -236,8 +250,28 @@ public class TiFiledialogsModule extends KrollModule {
             }
         }
 
+        void write(Uri uri, Object data) {
+            if (!files.contains(uri)) {
+                finish("ERR_INVALID_OPTIONS");
+                return;
+            }
+            try {
+                // Resolve file-backed blobs before truncating a possibly identical destination.
+                byte[] bytes = data instanceof TiBlob ? ((TiBlob) data).getBytes() : ((String) data).getBytes(StandardCharsets.UTF_8);
+                if (bytes == null) throw new IOException();
+                // "w" alone can leave stale bytes when the new content is shorter.
+                try (OutputStream output = resolver.openOutputStream(uri, "wt")) {
+                    if (output == null) throw new IOException();
+                    output.write(bytes);
+                }
+                uris.add(uri.toString());
+                finish(null);
+            } catch (IOException | RuntimeException e) {
+                finish("ERR_IO");
+            }
+        }
+
         void process(Set<Uri> selected) {
-            List<File> created = new ArrayList<>();
             String code = null;
             try {
                 for (Uri uri : selected) {
@@ -255,27 +289,17 @@ public class TiFiledialogsModule extends KrollModule {
                             code = "ERR_FILE_TYPE";
                             break;
                         }
-                        File dir = new File(TiApplication.getInstance().getCacheDir(), "dialogs-" + UUID.randomUUID());
-                        if (!dir.mkdir()) throw new IOException();
-                        File file = new File(dir, name);
-                        created.add(file);
-                        try (InputStream input = resolver.openInputStream(uri);
-                             OutputStream output = new FileOutputStream(file)) {
-                            transfer(input, output);
+                        try (InputStream input = resolver.openInputStream(uri)) {
+                            if (input == null) throw new IOException();
                         }
-                        paths.add(file.getAbsolutePath());
+                        selectedName = name;
                     }
                     uris.add(uri.toString());
                 }
             } catch (IOException | RuntimeException e) {
                 code = "ERR_IO";
             }
-            if (code != null) {
-                for (File file : created) {
-                    file.delete();
-                    file.getParentFile().delete();
-                }
-            }
+            if (code == null && selectedName != null) files = selected;
             finish(code);
         }
 

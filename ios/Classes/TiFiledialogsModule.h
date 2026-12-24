@@ -8,5 +8,6 @@
 - (id)openDocuments:(id)args;
 - (id)saveFile:(id)args;
 
+- (void)writeFile:(id)args;
 - (void)listFolder:(id)args;
 @end

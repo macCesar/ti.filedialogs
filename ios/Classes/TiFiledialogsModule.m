@@ -2,6 +2,7 @@
 #import "KrollCallback.h"
 #import "TiApp.h"
 #import "TiBase.h"
+#import "TiBlob.h"
 #import "TiRootViewController.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
@@ -120,7 +121,7 @@ static NSDictionary *result(NSString *kind, NSString *code, NSArray *urls, NSArr
     @"cancelled" : @(cancelled),
     @"canceled" : @(cancelled),
     @"message" : message ?: (code ?: NSNull.null),
-    @"panel" : [kind isEqualToString:@"save"] ? @"save" : @"open",
+    @"panel" : ([kind isEqualToString:@"save"] || [kind isEqualToString:@"write"]) ? @"save" : @"open",
     @"fileName" : path.lastPathComponent.length ? path.lastPathComponent : NSNull.null,
     @"extension" : path.pathExtension.length ? path.pathExtension : NSNull.null,
     @"code" : code ?: NSNull.null,
@@ -143,7 +144,7 @@ static NSFileCoordinator *coordinator(void)
 }
 
 // The URLs from Files may point at iCloud or a third-party provider.
-static BOOL readURL(NSURL *url, BOOL (^reader)(NSURL *))
+static BOOL readURL(NSURL *url, NSMutableArray *grants, BOOL (^reader)(NSURL *))
 {
   BOOL scoped = [url startAccessingSecurityScopedResource];
   __block BOOL ok = NO;
@@ -153,15 +154,29 @@ static BOOL readURL(NSURL *url, BOOL (^reader)(NSURL *))
                                  byAccessor:^(NSURL *local) {
                                    ok = reader(local);
                                  }];
-  if (scoped)
-    [url stopAccessingSecurityScopedResource];
+  if (scoped) {
+    if (ok && grants)
+      [grants addObject:url];
+    else
+      [url stopAccessingSecurityScopedResource];
+  }
   return ok;
+}
+
+static NSDictionary *writeFile(NSURL *url, id data)
+{
+  NSData *bytes = [data isKindOfClass:NSString.class] ? [data dataUsingEncoding:NSUTF8StringEncoding] : [data data];
+  __block BOOL ok = NO;
+  [coordinator() coordinateWritingItemAtURL:url options:NSFileCoordinatorWritingForReplacing error:nil byAccessor:^(NSURL *local) {
+    ok = [bytes writeToURL:local options:NSDataWritingAtomic error:nil];
+  }];
+  return ok ? result(@"write", nil, @[ url ], nil, nil, nil) : failure(@"write", @"ERR_IO", nil);
 }
 
 static NSDictionary *listFolder(NSURL *url)
 {
   NSMutableArray *entries = [NSMutableArray array];
-  BOOL ok = readURL(url, ^BOOL(NSURL *local) {
+  BOOL ok = readURL(url, nil, ^BOOL(NSURL *local) {
     NSArray *children = [NSFileManager.defaultManager contentsOfDirectoryAtURL:local includingPropertiesForKeys:@[ NSURLIsDirectoryKey ] options:0 error:nil];
     for (NSURL *child in children) {
       NSNumber *directory = nil;
@@ -176,43 +191,42 @@ static NSDictionary *listFolder(NSURL *url)
 }
 
 #if !TARGET_OS_MACCATALYST || defined(FILEDIALOGS_FILE_TEST)
-static NSDictionary *importFiles(NSString *kind, NSArray *urls, NSArray *extensions)
-{
-  NSFileManager *fm = NSFileManager.defaultManager;
-  NSURL *cache = [fm URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject;
-  NSURL *batch = [cache URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
-  NSMutableArray *paths = [NSMutableArray array];
-  for (NSURL *url in urls) {
-    NSString *code = nil;
-    if (extensions.count && ![extensions containsObject:url.pathExtension.lowercaseString]) {
-      code = @"ERR_FILE_TYPE";
-    } else {
-      NSURL *dir = [batch URLByAppendingPathComponent:@(paths.count).stringValue isDirectory:YES];
-      NSURL *file = [dir URLByAppendingPathComponent:url.lastPathComponent];
-      BOOL ok = readURL(url, ^BOOL(NSURL *local) {
-        NSNumber *regular = nil;
-        return [local getResourceValue:&regular forKey:NSURLIsRegularFileKey error:nil] && regular.boolValue &&
-            [fm createDirectoryAtURL:dir
-                withIntermediateDirectories:YES
-                                 attributes:nil
-                                      error:nil]
-            &&
-            [fm copyItemAtURL:local
-                        toURL:file
-                        error:nil];
-      });
-      if (ok)
-        [paths addObject:file.path];
-      else
-        code = @"ERR_IO";
-    }
-    if (code) {
-      [fm removeItemAtURL:batch error:nil];
-      return failure(kind, code, nil);
-    }
-  }
-  return result(kind, nil, urls, paths, nil, nil);
+// Keep the original security-scoped URLs alive while JS uses their paths.
+// Each selection owns only the grants it acquired, including on partial failure.
+@interface TFDFileAccess : NSObject
+- (NSDictionary *)open:(NSArray<NSURL *> *)urls kind:(NSString *)kind extensions:(NSArray *)extensions;
+@end
+
+@implementation TFDFileAccess {
+  NSMutableArray<NSURL *> *_grants;
 }
+
+- (NSDictionary *)open:(NSArray<NSURL *> *)urls kind:(NSString *)kind extensions:(NSArray *)extensions
+{
+  if (!_grants)
+    _grants = [NSMutableArray array];
+  for (NSURL *url in urls) {
+    if (extensions.count && ![extensions containsObject:url.pathExtension.lowercaseString])
+      return failure(kind, @"ERR_FILE_TYPE", nil);
+    if (!url.isFileURL || !url.path.length)
+      return failure(kind, @"ERR_IO", nil);
+    BOOL readable = readURL(url, _grants, ^BOOL(NSURL *local) {
+      NSNumber *regular = nil;
+      return [local getResourceValue:&regular forKey:NSURLIsRegularFileKey error:nil] && regular.boolValue &&
+          [NSFileManager.defaultManager isReadableFileAtPath:url.path];
+    });
+    if (!readable)
+      return failure(kind, @"ERR_IO", nil);
+  }
+  return result(kind, nil, urls, [urls valueForKey:@"path"], nil, nil);
+}
+
+- (void)dealloc
+{
+  for (NSURL *url in _grants)
+    [url stopAccessingSecurityScopedResource];
+}
+@end
 
 #endif
 
@@ -254,6 +268,10 @@ static BOOL exportFile(NSURL *source, NSURL *target)
 @property (copy) NSArray *extensions;
 @property (strong) NSURL *source;
 @property (strong) NSURL *folder;
+@property (copy) NSArray<NSURL *> *files;
+#if !TARGET_OS_MACCATALYST
+@property (strong) TFDFileAccess *fileAccess;
+#endif
 @property (strong) UIDocumentPickerViewController *picker;
 @end
 
@@ -380,6 +398,8 @@ static BOOL exportFile(NSURL *source, NSURL *target)
   }
   if ([selection isEqualToString:@"folder"]) {
     self.folder = urls.firstObject;
+  } else if (!saving) {
+    self.files = urls;
   }
   return result(selection, nil, urls, paths, nil, nil);
 }
@@ -395,7 +415,7 @@ static BOOL exportFile(NSURL *source, NSURL *target)
 #if TARGET_OS_MACCATALYST
   // The six original panels return the user's paths. Only an explicit sourcePath exports a file.
   BOOL exporting = !error && [selection isEqualToString:@"save"] && options[@"sourcePath"];
-  if (!exporting && ![selection isEqualToString:@"list"]) {
+  if (!exporting && ![selection isEqualToString:@"list"] && ![selection isEqualToString:@"write"]) {
     NSDictionary * (^execute)(void) = ^{
       if (error)
         return failure(selection, @"ERR_INVALID_OPTIONS", error);
@@ -467,6 +487,11 @@ static BOOL exportFile(NSURL *source, NSURL *target)
   return [self select:@"save" args:args];
 }
 
+- (void)writeFile:(id)args
+{
+  [self select:@"write" args:args];
+}
+
 - (void)listFolder:(id)args
 {
   [self select:@"list" args:args];
@@ -491,6 +516,27 @@ static BOOL exportFile(NSURL *source, NSURL *target)
 
 - (void)prepare:(NSDictionary *)options
 {
+  if ([self.kind isEqualToString:@"write"]) {
+    id data = options[@"data"];
+    NSURL *target = nil;
+    for (NSURL *url in self.files) {
+      if ([url.absoluteString isEqual:options[@"uri"]]) {
+        target = url;
+        break;
+      }
+    }
+    if (!target || (![data isKindOfClass:NSString.class] && ![data isKindOfClass:TiBlob.class])) {
+      [self fail:@"ERR_INVALID_OPTIONS"];
+      return;
+    }
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+      NSDictionary *response = writeFile(target, data);
+      dispatch_async(dispatch_get_main_queue(), ^{
+        [self finish:response];
+      });
+    });
+    return;
+  }
   if ([self.kind isEqualToString:@"list"]) {
     if (![self.folder.absoluteString isEqual:options[@"uri"]]) {
       [self fail:@"ERR_INVALID_OPTIONS"];
@@ -602,7 +648,12 @@ static BOOL exportFile(NSURL *source, NSURL *target)
       response = result(self.kind, ok ? nil : @"ERR_IO", ok ? urls : nil, nil, nil, nil);
 #if !TARGET_OS_MACCATALYST
     } else if (![self.kind isEqualToString:@"list"]) {
-      response = importFiles(self.kind, urls, self.extensions);
+      TFDFileAccess *access = [TFDFileAccess new];
+      response = [access open:urls kind:self.kind extensions:self.extensions];
+      if ([response[@"success"] boolValue]) {
+        self.fileAccess = access;
+        self.files = urls;
+      }
 #endif
     } else {
       response = listFolder(urls.firstObject);
