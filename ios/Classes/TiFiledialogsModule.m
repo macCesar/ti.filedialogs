@@ -1,39 +1,140 @@
 #import "TiFiledialogsModule.h"
 #import "KrollCallback.h"
 #import "TiApp.h"
+#import "TiBase.h"
 #import "TiRootViewController.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 #if TARGET_OS_MACCATALYST
-// AppKit panels are available at runtime in Catalyst. Avoid linking AppKit into iOS apps.
-@protocol FilePanel <NSObject>
+// AppKit panels are discovered at runtime in Catalyst. Keep their method
+// signatures visible to the compiler without linking AppKit on iOS.
+@protocol TFPPanel <NSObject>
 + (instancetype)openPanel;
 + (instancetype)savePanel;
+@property (copy) NSString *title;
+@property (copy) NSString *prompt;
+@property (copy) NSURL *directoryURL;
+@property BOOL showsHiddenFiles;
+@property BOOL canCreateDirectories;
+@property (copy) NSArray<UTType *> *allowedContentTypes;
+@property BOOL resolvesAliases;
 @property BOOL canChooseFiles;
 @property BOOL canChooseDirectories;
 @property BOOL allowsMultipleSelection;
-@property (copy) NSArray<UTType *> *allowedContentTypes;
 @property (copy) NSString *nameFieldStringValue;
 @property (readonly) NSURL *URL;
 @property (readonly) NSArray<NSURL *> *URLs;
 - (NSInteger)runModal;
 @end
+
 #endif
 
-static NSDictionary *result(NSString *kind, NSString *code, NSArray *urls, NSArray *paths, NSArray *entries)
+static NSString *trimmed(NSString *value)
 {
+  return [value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+}
+
+static NSString *validateOptions(NSDictionary *options)
+{
+  if (![options isKindOfClass:NSDictionary.class]) {
+    return @"Options must be an object.";
+  }
+  for (NSString *key in @[ @"title", @"prompt", @"directoryURL", @"defaultName", @"defaultExtension" ]) {
+    id value = options[key];
+    if (value && ![value isKindOfClass:NSString.class]) {
+      return [NSString stringWithFormat:@"Option '%@' must be a string.", key];
+    }
+  }
+  for (NSString *key in @[ @"showHiddenFiles", @"canCreateDirectories", @"resolvesAliases", @"allowMultiple" ]) {
+    id value = options[key];
+    // Preserve the numeric 0/1 values accepted by earlier versions.
+    if (value && (![value isKindOfClass:NSNumber.class] || (![value isEqual:@YES] && ![value isEqual:@NO]))) {
+      return [NSString stringWithFormat:@"Option '%@' must be a boolean.", key];
+    }
+  }
+  for (NSString *key in @[ @"allowedExtensions", @"allowedContentTypes" ]) {
+    id value = options[key];
+    if (!value) {
+      continue;
+    }
+    if (![value isKindOfClass:NSArray.class] && ![value isKindOfClass:NSString.class]) {
+      return [NSString stringWithFormat:@"Option '%@' must be a string or string array.", key];
+    }
+    for (id item in [value isKindOfClass:NSArray.class] ? value : @[ value ]) {
+      if (![item isKindOfClass:NSString.class] || !trimmed(item).length) {
+        return [NSString stringWithFormat:@"Option '%@' must contain only nonempty strings.", key];
+      }
+    }
+  }
+  return nil;
+}
+
+static NSArray<UTType *> *resolveTypes(id values, BOOL extensions, NSMutableArray *names)
+{
+  NSMutableArray *types = [NSMutableArray array];
+  if (!values) {
+    return types;
+  }
+  for (NSString *item in [values isKindOfClass:NSArray.class] ? values : @[ values ]) {
+    NSString *value = trimmed(item);
+    if (extensions && [value hasPrefix:@"."]) {
+      value = [value substringFromIndex:1];
+    }
+    if (!value.length || [value hasPrefix:@"."] || [value containsString:@"/"]) {
+      continue;
+    }
+    UTType *type = extensions ? [UTType typeWithFilenameExtension:value] : [UTType typeWithIdentifier:value];
+    if (type) {
+      [types addObject:type];
+      [names addObject:value.lowercaseString];
+    }
+  }
+  return types;
+}
+
+// A missing filter means unrestricted selection. An unusable filter is an error.
+static NSArray<UTType *> *panelTypes(NSDictionary *options, BOOL saving, NSMutableArray *names)
+{
+  id contentTypes = options[@"allowedContentTypes"];
+  id extensions = options[saving ? @"defaultExtension" : @"allowedExtensions"];
+  NSArray *types = resolveTypes(contentTypes, NO, nil);
+  if (!types.count && extensions) {
+    types = resolveTypes(extensions, YES, names);
+  }
+  return types.count || (!extensions && !contentTypes) ? types : nil;
+}
+
+static BOOL allowsMultiple(NSString *kind, NSDictionary *options)
+{
+  return [kind isEqualToString:@"documents"] || ([kind isEqualToString:@"files"] && (!options[@"allowMultiple"] || [options[@"allowMultiple"] boolValue]));
+}
+
+static NSDictionary *result(NSString *kind, NSString *code, NSArray *urls, NSArray *paths, NSArray *entries, NSString *message)
+{
+  BOOL cancelled = [code isEqualToString:@"ERR_USER_CANCELLED"] || [code isEqualToString:@"ERR_NO_SELECTION"];
+  NSString *path = paths.count == 1 ? paths.firstObject : nil;
   NSArray *uris = [urls valueForKey:@"absoluteString"];
   return @{
     @"selectionType" : kind,
     @"success" : code ? @NO : @YES,
-    @"cancelled" : [code isEqualToString:@"ERR_USER_CANCELLED"] ? @YES : @NO,
+    @"cancelled" : @(cancelled),
+    @"canceled" : @(cancelled),
+    @"message" : message ?: (code ?: NSNull.null),
+    @"panel" : [kind isEqualToString:@"save"] ? @"save" : @"open",
+    @"fileName" : path.lastPathComponent.length ? path.lastPathComponent : NSNull.null,
+    @"extension" : path.pathExtension.length ? path.pathExtension : NSNull.null,
     @"code" : code ?: NSNull.null,
     @"uris" : uris ?: @[],
     @"paths" : paths ?: @[],
     @"uri" : uris.count == 1 ? uris.firstObject : NSNull.null,
-    @"path" : paths.count == 1 ? paths.firstObject : NSNull.null,
+    @"path" : path ?: NSNull.null,
     @"entries" : entries ?: @[]
   };
+}
+
+static NSDictionary *failure(NSString *kind, NSString *code, NSString *message)
+{
+  return result(kind, code, nil, nil, nil, message);
 }
 
 static NSFileCoordinator *coordinator(void)
@@ -71,9 +172,10 @@ static NSDictionary *listFolder(NSURL *url)
     }
     return children != nil;
   });
-  return ok ? result(@"list", nil, @[ url ], nil, entries) : result(@"list", @"ERR_IO", nil, nil, nil);
+  return ok ? result(@"list", nil, @[ url ], nil, entries, nil) : failure(@"list", @"ERR_IO", nil);
 }
 
+#if !TARGET_OS_MACCATALYST || defined(FILEDIALOGS_FILE_TEST)
 static NSDictionary *importFiles(NSString *kind, NSArray *urls, NSArray *extensions)
 {
   NSFileManager *fm = NSFileManager.defaultManager;
@@ -106,11 +208,13 @@ static NSDictionary *importFiles(NSString *kind, NSArray *urls, NSArray *extensi
     }
     if (code) {
       [fm removeItemAtURL:batch error:nil];
-      return result(kind, code, nil, nil, nil);
+      return failure(kind, code, nil);
     }
   }
-  return result(kind, nil, urls, paths, nil);
+  return result(kind, nil, urls, paths, nil, nil);
 }
+
+#endif
 
 #if TARGET_OS_MACCATALYST
 static BOOL exportFile(NSURL *source, NSURL *target)
@@ -163,34 +267,212 @@ static BOOL exportFile(NSURL *source, NSURL *target)
   return @"ti.filedialogs";
 }
 
-- (void)pickFolder:(id)args
+- (KrollCallback *)callbackFromArgs:(id)args
 {
-  [self start:@"folder" args:args];
+  if ([args isKindOfClass:[KrollCallback class]]) {
+    return (KrollCallback *)args;
+  }
+
+  if (![args isKindOfClass:[NSArray class]]) {
+    return nil;
+  }
+
+  for (id entry in (NSArray *)args) {
+    if ([entry isKindOfClass:[KrollCallback class]]) {
+      return (KrollCallback *)entry;
+    }
+  }
+
+  return nil;
 }
-- (void)pickFile:(id)args
+
+- (id)rawOptionsFromArgs:(id)args
 {
-  [self start:@"file" args:args];
+  id first = [args isKindOfClass:NSArray.class] ? [args firstObject] : args;
+  if (!first || first == NSNull.null || [first isKindOfClass:KrollCallback.class]) {
+    return @{};
+  }
+  if (![first isKindOfClass:NSDictionary.class]) {
+    return first; // Report malformed options through the shared validation path.
+  }
+  NSMutableDictionary *options = [first mutableCopy];
+  [options removeObjectsForKeys:[options allKeysForObject:NSNull.null]];
+  return options;
 }
-- (void)pickFiles:(id)args
+
+#if TARGET_OS_MACCATALYST
+#pragma mark Native panels
+
+- (id<TFPPanel>)createPanelForSaving:(BOOL)saving
 {
-  [self start:@"files" args:args];
+  Class<TFPPanel> factory = NSClassFromString(saving ? @"NSSavePanel" : @"NSOpenPanel");
+  if (![factory respondsToSelector:saving ? @selector(savePanel) : @selector(openPanel)]) {
+    return nil;
+  }
+  return saving ? [factory savePanel] : [factory openPanel];
 }
-- (void)openDocument:(id)args
+
+- (NSDictionary *)runPanelForSelection:(NSString *)selection options:(NSDictionary *)options
 {
-  [self start:@"document" args:args];
+  BOOL saving = [selection isEqualToString:@"save"];
+  NSString *directory = trimmed(options[@"directoryURL"]);
+  BOOL isDirectory = NO;
+  if (directory.length && (![[NSFileManager defaultManager] fileExistsAtPath:directory isDirectory:&isDirectory] || !isDirectory)) {
+    return failure(selection, @"ERR_INVALID_START_DIRECTORY", @"Option 'directoryURL' must point to an existing directory path.");
+  }
+
+  NSArray *types = panelTypes(options, saving, nil);
+  if (!types) {
+    return failure(selection, @"ERR_INVALID_OPTIONS", @"No usable file type or extension was provided.");
+  }
+
+  id<TFPPanel> panel = [self createPanelForSaving:saving];
+  if (![panel respondsToSelector:@selector(runModal)] || (types.count && ![panel respondsToSelector:@selector(setAllowedContentTypes:)])) {
+    return failure(selection, @"ERR_PANEL_UNAVAILABLE", @"The requested panel or file filter is unavailable.");
+  }
+
+  NSString *title = trimmed(options[@"title"]);
+  NSString *prompt = trimmed(options[@"prompt"]);
+  if (title.length) {
+    panel.title = title;
+  }
+  if (prompt.length) {
+    panel.prompt = prompt;
+  }
+  if (directory.length) {
+    panel.directoryURL = [NSURL fileURLWithPath:directory isDirectory:YES];
+  }
+  if (options[@"showHiddenFiles"]) {
+    panel.showsHiddenFiles = [options[@"showHiddenFiles"] boolValue];
+  }
+  if (options[@"canCreateDirectories"]) {
+    panel.canCreateDirectories = [options[@"canCreateDirectories"] boolValue];
+  }
+  if (types.count) {
+    panel.allowedContentTypes = types;
+  }
+  if (saving) {
+    NSString *name = trimmed(options[@"defaultName"]);
+    if (name.length) {
+      panel.nameFieldStringValue = name;
+    }
+  } else {
+    BOOL folder = [selection isEqualToString:@"folder"];
+    panel.canChooseFiles = !folder;
+    panel.canChooseDirectories = folder;
+    panel.resolvesAliases = !options[@"resolvesAliases"] || [options[@"resolvesAliases"] boolValue];
+    panel.allowsMultipleSelection = allowsMultiple(selection, options);
+  }
+
+  if ([panel runModal] != 1) { // NSModalResponseOK
+    return failure(selection, @"ERR_USER_CANCELLED", @"User cancelled the panel.");
+  }
+  NSURL *destination = saving ? panel.URL : nil;
+  NSArray *urls = saving ? (destination ? @[ destination ] : @[]) : panel.URLs;
+  NSMutableArray *paths = [NSMutableArray array];
+  for (NSURL *url in urls) {
+    if (url.path.length) {
+      [paths addObject:url.path];
+    }
+  }
+  if (!paths.count) {
+    return failure(selection, @"ERR_NO_SELECTION", saving ? @"No save path was selected." : @"No file or folder was selected.");
+  }
+  if ([selection isEqualToString:@"folder"]) {
+    self.folder = urls.firstObject;
+  }
+  return result(selection, nil, urls, paths, nil, nil);
 }
-- (void)openDocuments:(id)args
+#endif
+
+#pragma mark Titanium bridge
+
+- (id)select:(NSString *)selection args:(id)args
 {
-  [self start:@"documents" args:args];
+  KrollCallback *callback = [self callbackFromArgs:args];
+  id options = [self rawOptionsFromArgs:args];
+  NSString *error = validateOptions(options);
+#if TARGET_OS_MACCATALYST
+  // The six original panels return the user's paths. Only an explicit sourcePath exports a file.
+  BOOL exporting = !error && [selection isEqualToString:@"save"] && options[@"sourcePath"];
+  if (!exporting && ![selection isEqualToString:@"list"]) {
+    NSDictionary * (^execute)(void) = ^{
+      if (error)
+        return failure(selection, @"ERR_INVALID_OPTIONS", error);
+      if (self.callback)
+        return failure(selection, @"ERR_BUSY", nil);
+      return [self runPanelForSelection:selection options:options];
+    };
+    if (callback) {
+      dispatch_async(dispatch_get_main_queue(), ^{
+        [callback callAsync:@[ execute() ] thisObject:nil];
+      });
+      return nil;
+    }
+    if (NSThread.isMainThread)
+      return execute();
+    __block NSDictionary *response;
+    TiThreadPerformOnMainThread(^{
+      response = execute();
+    },
+        YES);
+    return response;
+  }
+#endif
+  if (!callback) {
+    return failure(selection, @"ERR_INVALID_OPTIONS", @"A callback is required.");
+  }
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (self.callback || error) {
+      NSDictionary *response = failure(selection, error ? @"ERR_INVALID_OPTIONS" : @"ERR_BUSY", error);
+      [callback callAsync:@[ response ] thisObject:nil];
+      return;
+    }
+    self.callback = callback;
+    self.kind = selection;
+    [self prepare:options];
+  });
+  return nil;
 }
-- (void)saveFile:(id)args
+
+#pragma mark Public APIs
+
+- (id)pickFolder:(id)args
 {
-  [self start:@"save" args:args];
+  return [self select:@"folder" args:args];
 }
+
+- (id)pickFile:(id)args
+{
+  return [self select:@"file" args:args];
+}
+
+- (id)pickFiles:(id)args
+{
+  return [self select:@"files" args:args];
+}
+
+- (id)openDocument:(id)args
+{
+  return [self select:@"document" args:args];
+}
+
+- (id)openDocuments:(id)args
+{
+  return [self select:@"documents" args:args];
+}
+
+- (id)saveFile:(id)args
+{
+  return [self select:@"save" args:args];
+}
+
 - (void)listFolder:(id)args
 {
-  [self start:@"list" args:args];
+  [self select:@"list" args:args];
 }
+
+#pragma mark Asynchronous requests
 
 - (void)finish:(NSDictionary *)response
 {
@@ -204,30 +486,7 @@ static BOOL exportFile(NSURL *source, NSURL *target)
 
 - (void)fail:(NSString *)code
 {
-  [self finish:result(self.kind, code, nil, nil, nil)];
-}
-
-- (void)start:(NSString *)kind args:(NSArray *)args
-{
-  if (![args isKindOfClass:NSArray.class] || ![args.lastObject isKindOfClass:KrollCallback.class]) {
-    [NSException raise:NSInvalidArgumentException format:@"A callback is required"];
-    return;
-  }
-  KrollCallback *callback = args.lastObject;
-  id options = args.firstObject;
-  dispatch_async(dispatch_get_main_queue(), ^{
-    if (self.callback) {
-      [callback callAsync:@[ result(kind, @"ERR_BUSY", nil, nil, nil) ] thisObject:nil];
-      return;
-    }
-    self.callback = callback;
-    self.kind = kind;
-    if (![options isKindOfClass:NSDictionary.class]) {
-      [self fail:@"ERR_INVALID_OPTIONS"];
-      return;
-    }
-    [self prepare:options];
-  });
+  [self finish:failure(self.kind, code, nil)];
 }
 
 - (void)prepare:(NSDictionary *)options
@@ -240,9 +499,6 @@ static BOOL exportFile(NSURL *source, NSURL *target)
     [self process:@[ self.folder ]];
     return;
   }
-  BOOL folder = [self.kind isEqualToString:@"folder"];
-  BOOL multiple = [self.kind isEqualToString:@"files"] || [self.kind isEqualToString:@"documents"];
-  NSMutableArray *types = [NSMutableArray array];
   if ([self.kind isEqualToString:@"save"]) {
     NSString *path = options[@"sourcePath"];
     if (![path isKindOfClass:NSString.class]) {
@@ -257,55 +513,28 @@ static BOOL exportFile(NSURL *source, NSURL *target)
       return;
     }
     self.source = [NSURL fileURLWithPath:path];
-  } else if (!folder && options[@"allowedExtensions"]) {
-    NSArray *values = options[@"allowedExtensions"];
-    if (![values isKindOfClass:NSArray.class] || !values.count) {
-      [self fail:@"ERR_INVALID_OPTIONS"];
-      return;
-    }
-    NSMutableArray *extensions = [NSMutableArray array];
-    for (NSString *value in values) {
-      if (![value isKindOfClass:NSString.class] || !value.length ||
-          [value rangeOfString:@"[^a-zA-Z0-9_-]"
-                       options:NSRegularExpressionSearch]
-                  .location
-              != NSNotFound) {
-        [self fail:@"ERR_INVALID_OPTIONS"];
-        return;
-      }
-      [extensions addObject:value.lowercaseString];
-      UTType *type = [UTType typeWithFilenameExtension:value.lowercaseString];
-      [types addObject:type ?: UTTypeData];
-    }
-    self.extensions = extensions;
   }
-  [self presentTypes:types folder:folder multiple:multiple];
-}
-
-- (void)presentTypes:(NSArray *)types folder:(BOOL)folder multiple:(BOOL)multiple
-{
 #if TARGET_OS_MACCATALYST
-  Class<FilePanel> factory = NSClassFromString(self.source ? @"NSSavePanel" : @"NSOpenPanel");
-  if (![factory respondsToSelector:self.source ? @selector(savePanel) : @selector(openPanel)]) {
-    [self fail:@"ERR_UNAVAILABLE"];
+  NSMutableDictionary *settings = [options mutableCopy];
+  if (!settings[@"defaultName"])
+    settings[@"defaultName"] = self.source.lastPathComponent;
+  NSDictionary *destination = [self runPanelForSelection:@"save" options:settings];
+  if (![destination[@"success"] boolValue]) {
+    [self finish:destination];
     return;
   }
-  id<FilePanel> panel = self.source ? [factory savePanel] : [factory openPanel];
-  if (self.source) {
-    panel.nameFieldStringValue = self.source.lastPathComponent;
-  } else {
-    panel.canChooseFiles = !folder;
-    panel.canChooseDirectories = folder;
-    panel.allowsMultipleSelection = multiple;
-    if (types.count)
-      panel.allowedContentTypes = types;
-  }
-  if ([panel runModal] != 1) {
-    [self fail:@"ERR_USER_CANCELLED"];
-    return;
-  }
-  [self process:self.source ? (panel.URL ? @[ panel.URL ] : @[]) : panel.URLs];
+  [self process:@[ [NSURL fileURLWithPath:destination[@"path"]] ]];
 #else
+  BOOL folder = [self.kind isEqualToString:@"folder"];
+  BOOL multiple = allowsMultiple(self.kind, options);
+  NSMutableArray *extensions = [NSMutableArray array];
+  NSArray *types = panelTypes(options, self.source != nil, extensions);
+  if (!types) {
+    [self fail:@"ERR_INVALID_OPTIONS"];
+    return;
+  }
+  if (!folder && !self.source)
+    self.extensions = extensions;
   UIViewController *host = [[TiApp controller] topPresentedController];
   if (!host.view.window || host.isBeingDismissed || host.presentedViewController) {
     [self fail:@"ERR_UNAVAILABLE"];
@@ -318,12 +547,17 @@ static BOOL exportFile(NSURL *source, NSURL *target)
     self.picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:allowed asCopy:NO];
     self.picker.allowsMultipleSelection = multiple;
   }
+  NSString *directory = trimmed(options[@"directoryURL"]);
+  if (directory.length) {
+    self.picker.directoryURL = [NSURL fileURLWithPath:directory isDirectory:YES];
+  }
   self.picker.delegate = self;
   self.picker.presentationController.delegate = self;
   [host presentViewController:self.picker animated:YES completion:nil];
 #endif
 }
 
+#if !TARGET_OS_MACCATALYST
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller
 {
   if (controller == self.picker)
@@ -344,6 +578,8 @@ static BOOL exportFile(NSURL *source, NSURL *target)
   [self process:urls];
 }
 
+#endif
+
 - (void)process:(NSArray *)urls
 {
   if (!urls.count) {
@@ -352,7 +588,7 @@ static BOOL exportFile(NSURL *source, NSURL *target)
   }
   if ([self.kind isEqualToString:@"folder"]) {
     self.folder = urls.firstObject;
-    [self finish:result(self.kind, nil, urls, nil, nil)];
+    [self finish:result(self.kind, nil, urls, nil, nil, nil)];
     return;
   }
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -363,11 +599,13 @@ static BOOL exportFile(NSURL *source, NSURL *target)
 #if TARGET_OS_MACCATALYST
       ok = exportFile(self.source, urls.firstObject);
 #endif
-      response = result(self.kind, ok ? nil : @"ERR_IO", ok ? urls : nil, nil, nil);
-    } else if ([self.kind isEqualToString:@"list"]) {
-      response = listFolder(urls.firstObject);
-    } else {
+      response = result(self.kind, ok ? nil : @"ERR_IO", ok ? urls : nil, nil, nil, nil);
+#if !TARGET_OS_MACCATALYST
+    } else if (![self.kind isEqualToString:@"list"]) {
       response = importFiles(self.kind, urls, self.extensions);
+#endif
+    } else {
+      response = listFolder(urls.firstObject);
     }
     dispatch_async(dispatch_get_main_queue(), ^{
       [self finish:response];

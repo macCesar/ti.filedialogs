@@ -16,4 +16,4 @@ name: ti.filedialogs
 moduleid: ti.filedialogs
 guid: 9a40670e-dd69-425f-90b3-f74f8687d7b9
 platform: iphone
-minsdk: 14.0.1
+minsdk: 13.2.0

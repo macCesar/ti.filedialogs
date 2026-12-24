@@ -8,12 +8,12 @@ exports.run = function (done) {
   })) {
     tests.push([method, kind, 'bad options'])
     if (['file', 'files', 'document', 'documents'].includes(kind)) {
-      for (const allowedExtensions of [[], ['txt', 3], ['../txt'], [''], 'png']) {
+      for (const allowedExtensions of [[], ['txt', 3], ['../txt'], [''], '.']) {
         tests.push([method, kind, { allowedExtensions }])
       }
     }
   }
-  tests.push(['saveFile', 'save', {}], ['saveFile', 'save', { sourcePath: 'relative.txt' }, 'ERR_INVALID_SOURCE'],
+  tests.push(['saveFile', 'save', { sourcePath: 42 }], ['saveFile', 'save', { sourcePath: 'relative.txt' }, 'ERR_INVALID_SOURCE'],
     ['listFolder', 'list', { uri: 'file:///unselected' }])
   let count = 0
   function next() {
@@ -24,7 +24,8 @@ exports.run = function (done) {
     dialogs[method](options, result => {
       clearTimeout(timer)
       if (called || result.selectionType !== kind || result.code !== code || result.success !== false ||
-          result.cancelled !== false || result.path != null || result.uri != null ||
+          result.cancelled !== false || result.canceled !== false || typeof result.message !== 'string' ||
+          result.panel !== (kind === 'save' ? 'save' : 'open') || result.fileName != null || result.extension != null || result.path != null || result.uri != null ||
           result.paths.length || result.uris.length || result.entries.length) {
         throw new Error(method + ' #' + count + ' ' + JSON.stringify(result))
       }

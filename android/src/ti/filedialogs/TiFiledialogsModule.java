@@ -31,22 +31,26 @@ public class TiFiledialogsModule extends KrollModule {
     private final Executor io = Executors.newSingleThreadExecutor();
     private volatile Uri folder;
 
-    @Kroll.method public void pickFolder(Object options, KrollFunction callback) { start("folder", options, callback); }
-    @Kroll.method public void pickFile(Object options, KrollFunction callback) { start("file", options, callback); }
-    @Kroll.method public void pickFiles(Object options, KrollFunction callback) { start("files", options, callback); }
-    @Kroll.method public void openDocument(Object options, KrollFunction callback) { start("document", options, callback); }
-    @Kroll.method public void openDocuments(Object options, KrollFunction callback) { start("documents", options, callback); }
-    @Kroll.method public void saveFile(Object options, KrollFunction callback) { start("save", options, callback); }
-    @Kroll.method public void listFolder(Object options, KrollFunction callback) { start("list", options, callback); }
+    @Kroll.method public void pickFolder(Object options, @Kroll.argument(optional=true) KrollFunction callback) { start("folder", options, callback); }
+    @Kroll.method public void pickFile(Object options, @Kroll.argument(optional=true) KrollFunction callback) { start("file", options, callback); }
+    @Kroll.method public void pickFiles(Object options, @Kroll.argument(optional=true) KrollFunction callback) { start("files", options, callback); }
+    @Kroll.method public void openDocument(Object options, @Kroll.argument(optional=true) KrollFunction callback) { start("document", options, callback); }
+    @Kroll.method public void openDocuments(Object options, @Kroll.argument(optional=true) KrollFunction callback) { start("documents", options, callback); }
+    @Kroll.method public void saveFile(Object options, @Kroll.argument(optional=true) KrollFunction callback) { start("save", options, callback); }
+    @Kroll.method public void listFolder(Object options, @Kroll.argument(optional=true) KrollFunction callback) { start("list", options, callback); }
 
     private void start(String kind, Object options, KrollFunction callback) {
+        if (callback == null && options instanceof KrollFunction) {
+            callback = (KrollFunction) options;
+            options = null;
+        }
         if (callback == null) throw new IllegalArgumentException("A callback is required");
         Request request = new Request(kind, callback);
         if (!busy.compareAndSet(false, true)) {
             request.reply("ERR_BUSY");
             return;
         }
-        if (!(options instanceof Map)) {
+        if (options != null && !(options instanceof Map)) {
             request.finish("ERR_INVALID_OPTIONS");
             return;
         }
@@ -55,13 +59,14 @@ public class TiFiledialogsModule extends KrollModule {
             request.finish("ERR_UNAVAILABLE");
             return;
         }
-        activity.runOnUiThread(() -> request.launch((TiActivitySupport) activity, (Map<?, ?>) options));
+        Map<?, ?> settings = options == null ? Collections.emptyMap() : (Map<?, ?>) options;
+        activity.runOnUiThread(() -> request.launch((TiActivitySupport) activity, settings));
     }
 
     private class Request implements TiActivityResultHandler {
         final String kind;
         final KrollFunction callback;
-        final boolean multiple;
+        boolean multiple;
         final List<String> paths = new ArrayList<>();
         final List<String> uris = new ArrayList<>();
         final List<KrollDict> entries = new ArrayList<>();
@@ -73,20 +78,28 @@ public class TiFiledialogsModule extends KrollModule {
         Request(String kind, KrollFunction callback) {
             this.kind = kind;
             this.callback = callback;
-            multiple = kind.equals("files") || kind.equals("documents");
         }
 
         void reply(String code) {
             KrollDict result = new KrollDict();
             boolean ok = code == null;
             result.put("success", ok);
-            result.put("cancelled", "ERR_USER_CANCELLED".equals(code));
+            boolean cancelled = "ERR_USER_CANCELLED".equals(code) || "ERR_NO_SELECTION".equals(code);
+            String path = ok && paths.size() == 1 ? paths.get(0) : null;
+            String name = path == null ? null : new File(path).getName();
+            int dot = name == null ? -1 : name.lastIndexOf('.');
+            result.put("canceled", cancelled);
+            result.put("cancelled", cancelled);
+            result.put("message", code);
+            result.put("panel", kind.equals("save") ? "save" : "open");
+            result.put("fileName", name);
+            result.put("extension", dot > 0 && dot + 1 < name.length() ? name.substring(dot + 1) : null);
             result.put("code", code);
             result.put("selectionType", kind);
             result.put("paths", ok ? paths.toArray() : new Object[0]);
             result.put("uris", ok ? uris.toArray() : new Object[0]);
             result.put("entries", ok ? entries.toArray() : new Object[0]);
-            result.put("path", ok && paths.size() == 1 ? paths.get(0) : null);
+            result.put("path", path);
             result.put("uri", ok && uris.size() == 1 ? uris.get(0) : null);
             callback.callAsync(getKrollObject(), new Object[]{result});
         }
@@ -100,6 +113,14 @@ public class TiFiledialogsModule extends KrollModule {
         void launch(TiActivitySupport host, Map<?, ?> options) {
             try {
                 Intent intent;
+                Object allow = options.get("allowMultiple");
+                if (allow instanceof Number) {
+                    double n = ((Number) allow).doubleValue();
+                    if (n != 0 && n != 1) throw new IllegalArgumentException();
+                    allow = n == 1;
+                }
+                if (allow != null && !(allow instanceof Boolean)) throw new IllegalArgumentException();
+                multiple = kind.equals("documents") || (kind.equals("files") && !Boolean.FALSE.equals(allow));
                 if (kind.equals("list")) {
                     Uri tree = folder;
                     if (tree == null || !tree.toString().equals(options.get("uri"))) {
@@ -119,14 +140,20 @@ public class TiFiledialogsModule extends KrollModule {
                         finish("ERR_INVALID_SOURCE");
                         return;
                     }
-                    String mime = mimeFor(source.getName());
+                    Object suggested = options.get("defaultName");
+                    if (suggested != null && !(suggested instanceof String)) throw new IllegalArgumentException();
+                    String name = suggested == null ? "" : ((String) suggested).trim();
+                    if (name.isEmpty()) name = source.getName();
+                    Object suffix = options.get("defaultExtension");
+                    if (suffix != null && extension(name).isEmpty()) name += "." + normalizedExtension(suffix);
+                    String mime = mimeFor(name);
                     intent = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                         .setType(mime == null ? "application/octet-stream" : mime)
-                        .putExtra(Intent.EXTRA_TITLE, source.getName());
+                        .putExtra(Intent.EXTRA_TITLE, name);
                 } else {
                     intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                         .setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple);
-                    if (options.containsKey("allowedExtensions")) setTypes(intent, options.get("allowedExtensions"));
+                    setTypes(intent, options.get("allowedContentTypes"), options.get("allowedExtensions"));
                 }
                 host.launchActivityForResult(intent, host.getUniqueResultCode(), this);
             } catch (IllegalArgumentException e) {
@@ -136,20 +163,34 @@ public class TiFiledialogsModule extends KrollModule {
             }
         }
 
-        void setTypes(Intent intent, Object values) {
-            if (!(values instanceof Object[]) || ((Object[]) values).length == 0) throw new IllegalArgumentException();
+        void setTypes(Intent intent, Object contentTypes, Object values) {
             Set<String> types = new LinkedHashSet<>();
+            if (contentTypes != null) {
+                for (Object item : strings(contentTypes)) {
+                    String mime = mimeForType((String) item);
+                    if (mime != null) types.add(mime);
+                }
+                if (!types.isEmpty()) {
+                    applyTypes(intent, types);
+                    return;
+                }
+                if (values == null) throw new IllegalArgumentException();
+            }
+            if (values == null) return;
+            if (values instanceof Object[] && ((Object[]) values).length == 0) throw new IllegalArgumentException();
             boolean unknown = false;
-            for (Object item : (Object[]) values) {
-                if (!(item instanceof String) || !((String) item).matches("[a-zA-Z0-9_-]+")) throw new IllegalArgumentException();
-                String ext = ((String) item).toLowerCase(Locale.ROOT);
+            for (Object item : strings(values)) {
+                String ext = normalizedExtension(item);
                 extensions.add(ext);
                 String mime = mimeFor("file." + ext);
                 if (mime == null) unknown = true;
                 else types.add(mime);
             }
             // Providers filter by MIME type. Always verify the actual extension on import.
-            if (unknown) return;
+            if (!unknown) applyTypes(intent, types);
+        }
+
+        void applyTypes(Intent intent, Set<String> types) {
             if (types.size() == 1) intent.setType(types.iterator().next());
             else intent.putExtra(Intent.EXTRA_MIME_TYPES, types.toArray(new String[0]));
         }
@@ -244,6 +285,36 @@ public class TiFiledialogsModule extends KrollModule {
                 if (name == null || name.isEmpty() || name.contains("/") || name.equals(".") || name.equals("..")) throw new IOException();
                 return name;
             }
+        }
+    }
+
+    private static Object[] strings(Object value) {
+        Object[] values = value instanceof Object[] ? (Object[]) value : new Object[]{value};
+        for (Object item : values) {
+            if (!(item instanceof String) || ((String) item).trim().isEmpty()) throw new IllegalArgumentException();
+        }
+        return values;
+    }
+
+    private static String normalizedExtension(Object value) {
+        if (!(value instanceof String)) throw new IllegalArgumentException();
+        String ext = ((String) value).trim().toLowerCase(Locale.ROOT);
+        if (ext.startsWith(".")) ext = ext.substring(1);
+        if (!ext.matches("[a-z0-9_-]+")) throw new IllegalArgumentException();
+        return ext;
+    }
+
+    private static String mimeForType(String type) {
+        switch (type.trim()) {
+            case "public.image": return "image/*";
+            case "public.text": return "text/*";
+            case "public.plain-text": return "text/plain";
+            case "public.json": return "application/json";
+            case "public.png": return "image/png";
+            case "public.jpeg": return "image/jpeg";
+            case "com.adobe.pdf": return "application/pdf";
+            case "public.data": return "*/*";
+            default: return null;
         }
     }
 

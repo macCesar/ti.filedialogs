@@ -2,7 +2,7 @@ const path = require('node:path')
 const fs = require('node:fs')
 const { spawnSync } = require('node:child_process')
 
-const sdk = process.argv[2] || '14.0.1.GA'
+const sdk = process.argv[2] || '13.2.0.GA'
 const config = JSON.stringify({ paths: { hooks: [path.join(__dirname, 'hooks')] } })
 const result = spawnSync('ti', [
   'build', '-p', 'ios', '--build-only', '--sdk', sdk,

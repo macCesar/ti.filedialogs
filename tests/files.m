@@ -1,3 +1,4 @@
+#define FILEDIALOGS_FILE_TEST 1
 // Include the implementation to exercise its private file operations without opening a panel.
 #import "../ios/Classes/TiFiledialogsModule.m"
 
@@ -24,7 +25,7 @@ static void verify(NSURL *dir) {
   NSCAssert([batch.lastPathComponent length] == 36 && [fm removeItemAtURL:batch error:nil], @"cleanup");
   NSDictionary *wrong = importFiles(@"file", @[source], @[@"pdf"]);
   NSCAssert([wrong[@"code"] isEqual:@"ERR_FILE_TYPE"] && ![wrong[@"paths"] count], @"filter");
-  NSCAssert([result(@"file", @"ERR_USER_CANCELLED", nil,nil,nil)[@"cancelled"] boolValue], @"cancel");
+  NSCAssert([failure(@"file", @"ERR_USER_CANCELLED", nil)[@"cancelled"] boolValue], @"cancel");
 }
 
 int main(void) {
