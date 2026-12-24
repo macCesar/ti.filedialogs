@@ -16,6 +16,12 @@
   <string name="dialogs_document_hint">Importa un archivo de texto con extensión TXT.</string>
   <string name="dialogs_documents_hint">Importa uno o varios documentos TXT o JSON.</string>
   <string name="dialogs_save_hint">Elige dónde guardar un archivo de texto de ejemplo.</string>
+  <string name="dialogs_mac_folder_hint">Elige una carpeta para obtener su ruta completa.</string>
+  <string name="dialogs_mac_image_hint">Obtén la ruta de la imagen JPG o PNG original.</string>
+  <string name="dialogs_mac_files_hint">Obtén las rutas originales de uno o varios archivos.</string>
+  <string name="dialogs_mac_document_hint">Elige un archivo TXT para obtener su ruta original.</string>
+  <string name="dialogs_mac_documents_hint">Obtén las rutas originales de documentos TXT o JSON.</string>
+  <string name="dialogs_mac_save_hint">Elige dónde guardar el archivo. La app escribe ahí el texto de ejemplo.</string>
   <string name="dialogs_content">Generado por ti.filedialogs</string>
   <string name="dialogs_run">Ejecutar ejemplo</string>
   <string name="dialogs_copy">Copiar</string>

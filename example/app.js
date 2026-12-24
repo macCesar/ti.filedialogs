@@ -1,18 +1,19 @@
 const dialogs = require('ti.filedialogs')
 // Use full Ti.UI paths so device builds include the native proxies.
 const android = Ti.Platform.osname === 'android'
+const mac = Ti.Platform.name === 'Mac OS X'
 const actions = [
-  { method: 'pickFolder', title: L('dialogs_folder'), hint: L('dialogs_folder_hint'),
+  { method: 'pickFolder', title: L('dialogs_folder'), hint: mac ? L('dialogs_mac_folder_hint') : L('dialogs_folder_hint'),
     icon: 'folder.fill', color: '#3981EF', section: L('dialogs_select') },
-  { method: 'pickFile', title: L('dialogs_image'), hint: L('dialogs_image_hint'),
+  { method: 'pickFile', title: L('dialogs_image'), hint: mac ? L('dialogs_mac_image_hint') : L('dialogs_image_hint'),
     icon: 'photo.fill', color: '#099E87', options: { allowedExtensions: ['jpg', 'jpeg', 'png'] } },
-  { method: 'pickFiles', title: L('dialogs_files'), hint: L('dialogs_files_hint'),
+  { method: 'pickFiles', title: L('dialogs_files'), hint: mac ? L('dialogs_mac_files_hint') : L('dialogs_files_hint'),
     icon: 'square.stack.fill', color: '#8558D8', options: {} },
-  { method: 'openDocument', title: L('dialogs_document'), hint: L('dialogs_document_hint'),
+  { method: 'openDocument', title: L('dialogs_document'), hint: mac ? L('dialogs_mac_document_hint') : L('dialogs_document_hint'),
     icon: 'doc.text.fill', color: '#3375CF', section: L('dialogs_docs'), options: { allowedExtensions: ['txt'] } },
-  { method: 'openDocuments', title: L('dialogs_documents'), hint: L('dialogs_documents_hint'),
+  { method: 'openDocuments', title: L('dialogs_documents'), hint: mac ? L('dialogs_mac_documents_hint') : L('dialogs_documents_hint'),
     icon: 'doc.on.doc.fill', color: '#DA7724', options: { allowedExtensions: ['txt', 'json'] } },
-  { method: 'saveFile', title: L('dialogs_save'), hint: L('dialogs_save_hint'),
+  { method: 'saveFile', title: L('dialogs_save'), hint: mac ? L('dialogs_mac_save_hint') : L('dialogs_save_hint'),
     icon: 'square.and.arrow.down.fill', color: '#D64F78', section: L('dialogs_export') }
 ]
 
@@ -24,13 +25,20 @@ let screen
 
 function sample(action) {
   const lines = ["const dialogs = require('ti.filedialogs')", '']
-  if (action.method === 'saveFile') {
+  if (mac && action.method === 'saveFile') {
+    lines.push("dialogs.saveFile({ defaultName: 'sample.txt', defaultExtension: 'txt' }, result => {",
+      '  Ti.API.info(JSON.stringify(result))',
+      '  if (!result.success) return',
+      '  const file = Ti.Filesystem.getFile(result.path)',
+      '  if (!file.write(' + JSON.stringify(L('dialogs_content')) + ')) {',
+      '    Ti.API.error(' + JSON.stringify(L('dialogs_failed')) + ')', '  }', '})')
+  } else if (action.method === 'saveFile') {
     lines.push("const file = Ti.Filesystem.getFile(",
       "  Ti.Filesystem.tempDirectory, 'sample.txt')",
       'if (file.write(' + JSON.stringify(L('dialogs_content')) + ')) {',
       '  dialogs.saveFile({ sourcePath: file.nativePath }, result => {',
       '    Ti.API.info(JSON.stringify(result))', '  })', '}')
-  } else if (action.method === 'pickFolder') {
+  } else if (!mac && action.method === 'pickFolder') {
     lines.push('dialogs.pickFolder({}, folder => {', '  if (!folder.success) return Ti.API.info(JSON.stringify(folder))',
       '  dialogs.listFolder({ uri: folder.uri }, result => {',
       '    Ti.API.info(JSON.stringify(result))', '  })', '})')
@@ -57,7 +65,8 @@ function highlighted(text) {
 }
 
 function responseText(result) {
-  return JSON.stringify(result, null, 2)
+  const { success, code, message, path, paths, ...details } = result
+  return JSON.stringify({ success, code, message, path, paths, ...details }, null, 2)
 }
 
 function run() {
@@ -71,6 +80,18 @@ function run() {
     screen.update()
   }
   try {
+    if (mac && action.method === 'saveFile') {
+      return dialogs.saveFile({ defaultName: 'sample.txt', defaultExtension: 'txt' }, result => {
+        if (!result.success) return finish(result)
+        try {
+          const file = Ti.Filesystem.getFile(result.path)
+          if (!file.write(L('dialogs_content'))) throw new Error(L('dialogs_failed'))
+          finish(result)
+        } catch (error) {
+          finish({ success: false, code: 'ERR_WRITE_FAILED', message: error.message || String(error) })
+        }
+      })
+    }
     if (action.method === 'saveFile') {
       const file = Ti.Filesystem.getFile(Ti.Filesystem.tempDirectory, 'sample.txt')
       if (!file.write(L('dialogs_content'))) {
@@ -79,7 +100,7 @@ function run() {
       return dialogs.saveFile({ sourcePath: file.nativePath }, finish)
     }
     dialogs[action.method](action.options || {}, result => {
-      if (action.method === 'pickFolder' && result && result.success) {
+      if (!mac && action.method === 'pickFolder' && result && result.success) {
         dialogs.listFolder({ uri: result.uri }, finish)
       } else {
         finish(result)
@@ -151,7 +172,7 @@ function buildScreen() {
   const helpInfo = icon(help, 'info.circle', 16, muted, { right: 14 })
   button(help, L('dialogs_access'), () => Ti.UI.createAlertDialog({
     title: L('dialogs_access'),
-    message: Ti.Platform.name === 'Mac OS X' ? L('dialogs_help') + '\n\n<key>com.apple.security.files.user-selected.read-write</key>\n<true/>' : L('dialogs_mobile_help')
+    message: mac ? L('dialogs_help') + '\n\n<key>com.apple.security.files.user-selected.read-write</key>\n<true/>' : L('dialogs_mobile_help')
   }).show())
 
   const main = add(root, Ti.UI.createScrollView({ top: 32, contentHeight: 'auto', layout: 'vertical' }))

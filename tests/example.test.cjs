@@ -8,6 +8,7 @@ function demo(osname) {
   const handlers = new Map()
   const copies = []
   const calls = []
+  const writes = []
   let text
   function create(props) {
     return {
@@ -32,22 +33,22 @@ function demo(osname) {
   const dialogs = new Proxy({}, {
     get: (_, name) => (options, callback) => {
       calls.push([name, JSON.stringify(options)])
-      callback({ success: true, uri: 'content://sample', selectionType: name })
+      callback({ success: true, path: '/selected/sample.txt', uri: 'content://sample', selectionType: name })
     }
   })
   const env = {
     require: id => { assert.equal(id, 'ti.filedialogs'); return dialogs },
     L: key => key,
-    Ti: { UI, Platform: { osname }, API: { info() {} }, Filesystem: {
-      getFile: (_, name) => ({ nativePath: '/tmp/' + name, write: () => true })
+    Ti: { UI, Platform: { osname, name: osname === 'mac' ? 'Mac OS X' : osname }, API: { info() {} }, Filesystem: {
+      getFile: (path, name) => ({ nativePath: '/tmp/' + name, write: () => writes.push(path) })
     } },
     setTimeout() {}, clearTimeout() {}
   }
   vm.runInNewContext(readFileSync(require.resolve('../example/app.js'), 'utf8'), env)
-  return { calls, env, click: name => handlers.get(name)(), copy(i) { copies[i](); return text } }
+  return { calls, env, writes, click: name => handlers.get(name)(), copy(i) { copies[i](); return text } }
 }
 
-for (const os of ['ipad', 'android']) {
+for (const os of ['mac', 'ipad', 'android']) {
   test(os + ' demo runs the same operations as its copied code and retains each result', () => {
     const app = demo(os)
     for (const method of ['pickFolder', 'pickFile', 'pickFiles', 'openDocument', 'openDocuments', 'saveFile']) {
@@ -60,6 +61,7 @@ for (const os of ['ipad', 'android']) {
       assert.equal(JSON.parse(app.copy(1)).selectionType, actual.at(-1)[0])
     }
     app.click('pickFolder')
-    assert.equal(JSON.parse(app.copy(1)).selectionType, 'listFolder')
+    assert.equal(JSON.parse(app.copy(1)).selectionType, os === 'mac' ? 'pickFolder' : 'listFolder')
+    if (os === 'mac') assert.deepEqual(app.writes, ['/selected/sample.txt', '/selected/sample.txt'])
   })
 }
