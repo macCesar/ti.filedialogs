@@ -1,6 +1,6 @@
 # ti.filedialogs
 
-Open native file and folder dialogs from Titanium on Android, iPhone, iPad and Mac Catalyst. Import a copy into your app, list the contents of a selected folder or export a local file.
+Open native file and folder dialogs from Titanium on Android, iPhone, iPad and Mac Catalyst. On Mac, you get the original paths and can choose where to save a file. On mobile, the app reads a local copy of each selected file. All platforms can list a folder or export a local file.
 
 ```js
 const dialogs = require('ti.filedialogs')
@@ -18,7 +18,7 @@ dialogs.pickFiles({ allowedExtensions: ['txt', 'json'] }, result => {
 
 ## Build and install
 
-This is a development build. The manifests use version 1.0.0. Build the packages from source with Titanium SDK 14.0.1.GA. Use Xcode on macOS for the Apple package and a configured Titanium Android toolchain for Android.
+This is a development build. The manifests use version 1.0.0. The Apple package builds with Titanium SDK 13.2.0.GA and runs in a 14.0.1.GA host as well. The Android build uses 14.0.1.GA. Use Xcode on macOS for the Apple package and a configured Titanium Android toolchain for Android.
 
 Run the command for each platform you need from the repository root.
 
@@ -29,7 +29,7 @@ node scripts/build.cjs
 
 Copy the relevant ZIPs into your Titanium app's root next to `tiapp.xml`. Titanium extracts them into the app's `modules/` directory on the next build.
 
-- `ios/dist/ti.filedialogs-iphone-1.0.0.zip` includes iOS and iPadOS 16 or later, the simulator and Mac Catalyst.
+- `ios/dist/ti.filedialogs-iphone-1.0.0.zip` includes iOS and iPadOS 15 or later, the simulator and Mac Catalyst.
 - `android/dist/ti.filedialogs-android-1.0.0.zip` includes the Android module and its Maven artifacts.
 
 Add the module to the existing `<modules>` element in `tiapp.xml`. One entry works for both packages.
@@ -73,19 +73,30 @@ No storage permission or extra Android manifest entry is needed. The [Storage Ac
 
 ## Try the demo
 
-In a Classic Titanium app, put `example/app.js` in `Resources/`, `example/icons/` in `Resources/icons/` and `example/i18n/` in the project root as `i18n/`. Keep any translations your app already uses. Run the app with an open window and choose a method. The demo shows the JavaScript and remembers each response until the app closes. Use the two Copy buttons to copy the code or the result.
+In a Classic Titanium app, put `example/app.js` in `Resources/`, `example/icons/` in `Resources/icons/` and `example/i18n/` in the project root as `i18n/`. Keep any translations your app already uses. Run the app with an open window and choose a method. The demo shows the JavaScript and remembers each response until the app closes. On Mac, the save example writes to the chosen path. On mobile, it creates a temporary file first and exports it. Use the two Copy buttons to copy the code or the result.
 
 ## Migrating from ti.macos.panels
 
-Replace the module entry and require call, then update call sites. All six methods require an options object and a callback. There is no synchronous mode. Pass extensions without dots. The native picker controls the initial location, prompts and appearance. Use `pickFile` for one file and `pickFiles` for several.
+For a Mac Catalyst app using the six Panels methods, install the Apple package and replace the old module entry in `tiapp.xml` with the one above. Remove any version pin for Panels. Keep your existing Mac entitlements. In JavaScript, only the module ID changes.
 
-Imported paths point to cache copies. A folder selection returns a URI for `listFolder`. To save, write the file locally first and pass `sourcePath`. The new dialog exports that file itself. See [the migration examples](documentation/index.md).
+```js
+const panels = require('ti.filedialogs')
+
+const result = panels.pickFile({ allowedExtensions: '.txt' })
+if (result.success) Ti.API.info(result.path)
+```
+
+On Mac, synchronous calls and callbacks both work. Opening returns the original paths. With no `sourcePath`, `saveFile()` returns a destination and leaves the write to your app.
+
+When you add mobile support, use callbacks. Mobile file paths point to cache copies. Use the folder URI with `listFolder` and pass a local `sourcePath` to export a file. See [the platform differences and examples](documentation/index.md).
 
 ## Checks
 
-Run `node --test tests/example.test.cjs` to compare the demo with each copied snippet. Run `bash tests/native.sh` on macOS to exercise file imports, filtering, directory enumeration and exports against temporary files. For bridge checks, put `tests/contract.js` in the host's `Resources/` and call `require('contract').run(count => Ti.API.info(count))` from the window's open event. All 30 invalid requests should finish without displaying a picker.
+Run `node --test tests/example.test.cjs` to compare the demo with each copied snippet. After building the Apple module, run `bash tests/native.sh` on macOS. It checks imports, filtering, folder listings and exports. It also tests the compiled Catalyst library on the main and worker threads, edits an original file and checks that choosing a save destination leaves it untouched. For bridge checks, put `tests/contract.js` in the host's `Resources/` and call `require('contract').run(count => Ti.API.info(count))` from the window's open event. All 30 invalid requests should finish without displaying a picker.
 
-For interactive checks, import one image, select two documents, cancel a selection, browse a folder containing both a file and a subfolder, then export a sample and inspect its contents. Test with a local provider before repeating with cloud storage.
+To check the original Mac API, put `tests/panel-contract.js` in the Catalyst host’s `Resources/` folder. Call `require('panel-contract').run(require('ti.filedialogs'), result => Ti.API.info(JSON.stringify(result)))` after opening a window. Expect 468 assertions and no failures.
+
+For interactive checks, choose one image, select two documents, cancel a selection, browse a folder containing both a file and a subfolder, then save a sample and inspect its contents. Test with a local provider before repeating with cloud storage.
 
 ## License
 
