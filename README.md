@@ -1,6 +1,8 @@
 # ti.filedialogs
 
-Open native file and folder dialogs from Titanium on Android, iPhone, iPad and Mac Catalyst. On Mac, you get the original paths and can choose where to save a file. On mobile, the app reads a local copy of each selected file. All platforms can list a folder or export a local file.
+Open native file and folder dialogs from Titanium on Android, iPhone, iPad and Mac Catalyst. The picker opens the original files. You can list a folder, update a selected file with `writeFile()` or export a local file with `saveFile()`. On Mac, you can also choose a destination and write to it yourself.
+
+**Before upgrading from a build that copied files to the cache**, remove any cleanup code that deletes the selected files. Deleting an original can remove the user's document.
 
 ```js
 const dialogs = require('ti.filedialogs')
@@ -48,7 +50,7 @@ The module entry above is sufficient for Files. No extra privacy string, storage
 
 Keep `UIFileSharingEnabled`, `LSSupportsOpeningDocumentsInPlace` and `UISupportsDocumentBrowser` out of your configuration unless another feature needs them. Enabling file sharing and opening in place together can expose your app's Documents directory to other apps. They do not grant access to the user's other folders.
 
-The module uses [Apple's document picker](https://developer.apple.com/documentation/uikit/uidocumentpickerviewcontroller) and [security-scoped URLs](https://developer.apple.com/documentation/uikit/providing-access-to-directories). It opens access for the duration of each coordinated read. Users can revoke folder access in Settings. If access is lost, ask the user to select the folder again.
+The module uses [Apple's document picker](https://developer.apple.com/documentation/uikit/uidocumentpickerviewcontroller) and [security-scoped URLs](https://developer.apple.com/documentation/uikit/providing-access-to-directories). The module keeps access to the most recent successful file selection while you use it. Finish reading or editing those files before choosing others. Folder access lasts for each coordinated listing. Users can revoke access in Settings. Ask them to select the item again if access expires.
 
 ### macOS via Mac Catalyst
 
@@ -88,13 +90,15 @@ if (result.success) Ti.API.info(result.path)
 
 On Mac, synchronous calls and callbacks both work. Opening returns the original paths. With no `sourcePath`, `saveFile()` returns a destination and leaves the write to your app.
 
-When you add mobile support, use callbacks. Mobile file paths point to cache copies. Use the folder URI with `listFolder` and pass a local `sourcePath` to export a file. See [the platform differences and examples](documentation/index.md).
+When you add mobile support, use callbacks. Pass `result.path` unchanged to `Ti.Filesystem.getFile()` to read the original. Android returns a `content://` URI in that field. To replace the contents, use [`writeFile`](documentation/index.md#edit-an-original-file) with `result.uri`. Use the folder URI with `listFolder` and pass a local `sourcePath` to export a file. See [the platform differences and examples](documentation/index.md).
 
 ## Checks
 
-Run `node --test tests/example.test.cjs` to compare the demo with each copied snippet. After building the Apple module, run `bash tests/native.sh` on macOS. It checks imports, filtering, folder listings and exports. It also tests the compiled Catalyst library on the main and worker threads, edits an original file and checks that choosing a save destination leaves it untouched. For bridge checks, put `tests/contract.js` in the host's `Resources/` and call `require('contract').run(count => Ti.API.info(count))` from the window's open event. All 30 invalid requests should finish without displaying a picker.
+Run `node --test tests/example.test.cjs` to compare the demo with each copied snippet. After building the Apple module, run `bash tests/native.sh` on macOS. It checks in-place edits, filtering, folder listings and exports. It also tests the compiled Catalyst library on the main and worker threads, edits an original file and checks that choosing a save destination leaves it untouched. For bridge checks, put `tests/contract.js` in the host's `Resources/` and call `require('contract').run(count => Ti.API.info(count))` from the window's open event. All 34 invalid requests should finish without displaying a picker.
 
 To check the original Mac API, put `tests/panel-contract.js` in the Catalyst host’s `Resources/` folder. Call `require('panel-contract').run(require('ti.filedialogs'), result => Ti.API.info(JSON.stringify(result)))` after opening a window. Expect 468 assertions and no failures.
+
+To test editing, put `tests/original.js` in the host's `Resources/` directory and call `require('original').run(message => Ti.API.info(message))` after the window opens. Save the generated TXT under its suggested name, then select that same file twice. The test checks the name and unique contents before writing. It reopens the file to verify that the shorter text replaced the original completely. Remove the test TXT when done.
 
 For interactive checks, choose one image, select two documents, cancel a selection, browse a folder containing both a file and a subfolder, then save a sample and inspect its contents. Test with a local provider before repeating with cloud storage.
 

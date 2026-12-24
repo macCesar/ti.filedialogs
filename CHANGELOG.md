@@ -6,19 +6,13 @@
 
 Native file and folder dialogs for Titanium apps on Android, iOS, iPadOS and macOS via Mac Catalyst.
 
-### Features
+- Open one or more original files, filter by type and list the contents of a selected folder.
+- Use `writeFile()` to update a selected original when the provider allows it, or `saveFile()` to export a file.
+- Run the examples in English or Spanish.
 
-- Select files and folders using native system dialogs.
-- Open single or multiple documents with file type filters.
-- List the contents of a selected folder.
-- Save and export files.
-- English and Spanish demo with runnable JavaScript examples.
+Mac Catalyst supports all six [ti.macos.panels](https://github.com/macCesar/ti.macos.panels) methods with synchronous calls or callbacks. Mobile apps use callbacks.
 
-### Compatibility
-
-Mac Catalyst preserves all six methods from [ti.macos.panels](https://github.com/macCesar/ti.macos.panels), including synchronous calls, callbacks and original file paths.
-
-Mobile platforms use asynchronous callbacks and local file copies.
+**If you downloaded the earlier 1.0.0 ZIPs**, download them again. Mobile selections now refer to the original files. Remove any code that deletes selected files as cache cleanup.
 
 ### Minimum Titanium SDK
 
