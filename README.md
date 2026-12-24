@@ -18,7 +18,7 @@ dialogs.pickFiles({ allowedExtensions: ['txt', 'json'] }, result => {
 
 ## Build and install
 
-This is a development build. The manifests use version 1.0.0. The Apple package builds with Titanium SDK 13.2.0.GA and runs in a 14.0.1.GA host as well. The Android build uses 14.0.1.GA. Use Xcode on macOS for the Apple package and a configured Titanium Android toolchain for Android.
+Download the [1.0.0 release](https://github.com/macCesar/ti.filedialogs/releases/tag/v1.0.0) or build the packages from source. The Apple package builds with Titanium SDK 13.2.0.GA and runs in a 14.0.1.GA host as well. The Android build uses 14.0.1.GA. Use Xcode on macOS for the Apple package and a configured Titanium Android toolchain for Android.
 
 Run the command for each platform you need from the repository root.
 
